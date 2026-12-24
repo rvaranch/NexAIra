@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { LogOut, Video, BookOpen, BookMarked, User, Clock, AlertTriangle } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import MeetingsSection from './MeetingsSection';
@@ -10,7 +10,26 @@ type Props = { onLogout: () => void; };
 
 export default function Dashboard({ onLogout }: Props) {
   const { user, signOut, sessionExpiring, sessionExpiresAt } = useAuth();
-  const [activeTab, setActiveTab] = useState<Tab>('courses');
+  // The active tab lives in the URL (?tab=notes) so the browser Back button
+  // moves between tabs instead of leaving the portal.
+  const tabFromUrl = (): Tab => {
+    const t = new URLSearchParams(window.location.search).get('tab');
+    return t === 'notes' || t === 'meetings' ? t : 'courses';
+  };
+  const [activeTab, setActiveTabState] = useState<Tab>(tabFromUrl);
+
+  const setActiveTab = (tab: Tab) => {
+    if (tab === activeTab) return;
+    const url = tab === 'courses' ? window.location.pathname : `${window.location.pathname}?tab=${tab}`;
+    window.history.pushState({}, '', url);
+    setActiveTabState(tab);
+  };
+
+  useEffect(() => {
+    const onPop = () => setActiveTabState(tabFromUrl());
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   const handleLogout = async () => { await signOut(); onLogout(); };
   const displayName = user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Learner';

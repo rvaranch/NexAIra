@@ -3,11 +3,10 @@ import { useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 
 type Props = {
-  onLoginClick: () => void;
   onDashboardClick: () => void;
 };
 
-export default function Navbar({ onLoginClick, onDashboardClick }: Props) {
+export default function Navbar({ onDashboardClick }: Props) {
   const [isOpen, setIsOpen] = useState(false);
   const { user, signOut } = useAuth();
 
@@ -57,14 +56,7 @@ export default function Navbar({ onLoginClick, onDashboardClick }: Props) {
                   <LogOut size={18} />
                 </button>
               </div>
-            ) : (
-              <button
-                onClick={onLoginClick}
-                className="px-5 py-2 bg-yellow-400 text-black rounded-lg hover:bg-yellow-300 transition-colors font-medium text-sm"
-              >
-                Learner Login
-              </button>
-            )}
+            ) : null}
           </div>
 
           <button
@@ -89,8 +81,8 @@ export default function Navbar({ onLoginClick, onDashboardClick }: Props) {
                 {item.name}
               </a>
             ))}
-            <div className="pt-2 border-t border-gray-800">
-              {user ? (
+            {user && (
+              <div className="pt-2 border-t border-gray-800">
                 <div className="space-y-2">
                   <button
                     onClick={() => { onDashboardClick(); setIsOpen(false); }}
@@ -106,15 +98,8 @@ export default function Navbar({ onLoginClick, onDashboardClick }: Props) {
                     Logout
                   </button>
                 </div>
-              ) : (
-                <button
-                  onClick={() => { onLoginClick(); setIsOpen(false); }}
-                  className="w-full px-4 py-2 bg-yellow-400 text-black rounded-lg font-medium text-sm"
-                >
-                  Learner Login
-                </button>
-              )}
-            </div>
+              </div>
+            )}
           </div>
         </div>
       )}

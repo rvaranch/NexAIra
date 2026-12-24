@@ -5,7 +5,7 @@
 - ✅ "Learner Login" button in navbar
 - ✅ Learner Dashboard with two tabs:
   - **Live Meetings** — shows upcoming Zoho Meeting join links
-  - **Courses & Recordings** — shows recordings from Zoho WorkDrive
+  - **Courses & Recordings** — lists recordings automatically from a Google Drive folder
 - ✅ Authentication state (login persists across refresh)
 
 ---
@@ -52,8 +52,8 @@ This creates the `courses`, `recordings`, and `meetings` tables.
    - Add Authorized redirect URI: `https://your-project-id.supabase.co/auth/v1/callback`
    - Copy Client ID & Secret back into Supabase
 3. Also add your site URL in Supabase → **Authentication → URL Configuration**:
-   - Site URL: `https://www.thenexaira.com`
-   - Redirect URLs: `https://www.thenexaira.com/dashboard`
+   - Site URL: `https://thenexaira.com`
+   - Redirect URLs: `https://thenexaira.com/learn` (and `http://localhost:5173/learn` for local testing)
 
 ---
 
@@ -67,16 +67,44 @@ In Supabase → **Table Editor → meetings** → Insert row:
 - `scheduled_at`: pick date & time
 - `is_active`: true
 
-### Add a recording:
-1. First, go to **Zoho WorkDrive** → find the recording file
-2. Click **Share** → **Get shareable link** → copy the link
-3. In Supabase → **Table Editor → recordings** → Insert row:
-   - `course_id`: pick from dropdown (must exist in courses table)
-   - `title`: e.g. "Session 10: NLP Basics"
-   - `zoho_drive_url`: paste the WorkDrive link
-   - `duration_minutes`: e.g. 75
-   - `recorded_at`: date of session
-   - `order_index`: 1, 2, 3... for ordering within the course
+### Recordings (automatic from Google Drive)
+Recordings are **not** added in Supabase. Upload the video to the right folder in Google Drive and it appears in the portal (learners can click **Refresh**).
+
+Folder layout:
+```
+NexAIra Recordings/            ← root folder (shared: Anyone with the link → Viewer)
+  ├── AI Fundamentals/         ← one folder per course
+  │     ├── Session 01 - Intro.mp4
+  │     └── Session 02 - ML Basics.mp4
+  └── Java Full Stack/
+        ├── Module 1 - Core Java/   ← optional topic subfolders
+        └── Module 2 - Spring/
+```
+- Videos are sorted by file name, so prefix them with numbers or dates (`Session 01`, `2026-12-12 …`).
+- The course folder's Drive **description** is shown as the course description.
+
+One-time setup:
+1. Google Cloud Console → **APIs & Services → Library** → enable **Google Drive API**.
+2. **Credentials → Create credentials → API key**. Restrict it to the Google Drive API.
+3. In Drive, share the root folder as **Anyone with the link → Viewer**, and copy its id from the URL (`drive.google.com/drive/folders/<FOLDER_ID>`).
+4. Set the secrets and deploy the function:
+   ```bash
+   supabase secrets set GOOGLE_DRIVE_API_KEY=your-api-key GOOGLE_DRIVE_ROOT_FOLDER_ID=your-folder-id
+   supabase functions deploy drive-recordings
+   ```
+
+---
+
+### Notes (automatic from Google Drive)
+Upload PDFs, Docs, Slides, Sheets etc. into a **notes folder** in Google Drive (any number of subfolders) and they appear in the Notes tab.
+
+One-time setup (uses the same API key as recordings):
+1. Share the notes folder as **Anyone with the link → Viewer** and copy its id from the URL.
+2. Add the secret and deploy:
+   ```bash
+   supabase secrets set GOOGLE_DRIVE_NOTES_FOLDER_ID=your-notes-folder-id
+   supabase functions deploy drive-notes
+   ```
 
 ---
 
@@ -93,16 +121,15 @@ Then deploy the `dist/` folder to your existing hosting (GitHub Pages, Netlify, 
 ## How it works end-to-end
 
 ```
-Learner visits thenexaira.com
-       ↓
-Clicks "Learner Login"
+Learner visits thenexaira.com/learn
+(or clicks "Learner Login" on thenexaira.com)
        ↓
 Logs in via Email or Google (Supabase Auth)
        ↓
 Lands on Dashboard
        ↓
 Live Meetings tab → Reads from Supabase meetings table → Shows Zoho join links
-Courses tab       → Reads from Supabase courses + recordings → Shows Zoho WorkDrive links
+Courses tab       → drive-recordings Edge Function lists the Google Drive folder → plays videos via Drive preview
 ```
 
-You (the trainer) manage everything from the **Supabase Table Editor** — no code needed to add new meetings or recordings.
+You (the trainer) manage meetings in the **Supabase Table Editor** and recordings by uploading to **Google Drive** — no code needed.

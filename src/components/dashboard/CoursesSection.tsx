@@ -7,10 +7,34 @@ import { supabase } from '../../lib/supabase';
 
 type Recording = {
   id: string; title: string; order_index: number;
-  zoho_drive_url: string; recorded_at: string | null; duration_minutes: number;
+  zoho_drive_url?: string | null;
+  google_drive_url?: string | null;
+  video_url?: string | null;
+  recorded_at: string | null; duration_minutes: number;
 };
 type SubFolder = { id: string; title: string; order: number; recordings: Recording[]; };
 type Course    = { id: string; title: string; description: string; recordings: Recording[]; subfolders: SubFolder[]; order: number; };
+
+const getVideoEmbedUrl = (recording: Recording) => {
+  const configuredUrl = recording.google_drive_url || recording.video_url || recording.zoho_drive_url;
+
+  if (configuredUrl) {
+    try {
+      const url = new URL(configuredUrl);
+      if (url.hostname === 'drive.google.com' || url.hostname.endsWith('.google.com')) {
+        const filePathId = url.pathname.match(/\/d\/([^/?]+)/)?.[1];
+        const queryId = url.searchParams.get('id');
+        const fileId = filePathId || queryId;
+        if (fileId) return `https://drive.google.com/file/d/${fileId}/preview`;
+      }
+      return configuredUrl;
+    } catch {
+      return configuredUrl;
+    }
+  }
+
+  return `https://drive.google.com/file/d/${recording.id}/preview`;
+};
 
 export default function CoursesSection() {
   const [courses, setCourses]               = useState<Course[]>([]);
@@ -24,7 +48,7 @@ export default function CoursesSection() {
   const fetchCourses = async () => {
     setLoading(true); setError(null);
     try {
-      const { data, error } = await supabase.functions.invoke('zoho-recordings');
+      const { data, error } = await supabase.functions.invoke('drive-recordings');
       if (error) throw new Error(error.message);
       if (data?.error) throw new Error(data.error);
       setCourses(data.courses ?? []);
@@ -51,7 +75,7 @@ export default function CoursesSection() {
 
   // Close fullscreen on Escape key
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setActiveVideo(null); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') closeVideo(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
@@ -62,7 +86,25 @@ export default function CoursesSection() {
     return () => { document.body.style.overflow = ''; };
   }, [activeVideo]);
 
-  const openVideo = (rec: Recording) => setActiveVideo(rec);
+  // Opening a video adds a browser-history entry, so the Back button closes
+  // the player and returns to the course list instead of leaving the portal.
+  const openVideo = (rec: Recording) => {
+    if (!window.history.state?.video) window.history.pushState({ video: true }, '');
+    setActiveVideo(rec);
+  };
+
+  const closeVideo = () => {
+    if (window.history.state?.video) window.history.back(); // popstate below clears the player
+    else setActiveVideo(null);
+  };
+
+  useEffect(() => {
+    // A reload while a video was open leaves a stale history entry; clear it
+    if (window.history.state?.video) window.history.replaceState({}, '');
+    const onPop = () => { if (!window.history.state?.video) setActiveVideo(null); };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   const goNext = () => {
     if (!activeVideo) return;
@@ -95,7 +137,7 @@ export default function CoursesSection() {
           </div>
         </div>
       ))}
-      <p className="text-center text-gray-500 text-sm animate-pulse mt-2">Fetching from Zoho WorkDrive…</p>
+      <p className="text-center text-gray-500 text-sm animate-pulse mt-2">Fetching recordings…</p>
     </div>
   );
 
@@ -152,7 +194,7 @@ export default function CoursesSection() {
                 {currentIdx + 1} / {allVideos.length}
               </span>
               <button
-                onClick={() => setActiveVideo(null)}
+                onClick={closeVideo}
                 className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 transition-colors"
                 title="Close (Esc)"
               >
@@ -165,17 +207,16 @@ export default function CoursesSection() {
           <div className="flex-1 relative overflow-hidden">
             <iframe
               key={activeVideo.id}
-              src={`https://workdrive.zoho.in/file/${activeVideo.id}`}
-              className="absolute border-0"
+              src={getVideoEmbedUrl(activeVideo)}
+              className="absolute inset-0 w-full h-full border-0"
               allow="autoplay; fullscreen"
-              allowFullScreen
               title={activeVideo.title}
-              style={{
-                top:    '-105px',
-                left:   '-8px',
-                width:  'calc(100% + 60px)',
-                height: 'calc(100% + 115px)',
-              }}
+            />
+            {/* Blocks Google Drive's "open in new window" button (top-right of the player) */}
+            <div
+              className="absolute top-0 right-0 w-24 h-20 bg-black"
+              onContextMenu={e => e.preventDefault()}
+              aria-hidden="true"
             />
           </div>
         </div>

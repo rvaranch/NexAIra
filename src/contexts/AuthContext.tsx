@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, ReactNode, useCallback } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
+import { portalUrl } from '../lib/routes';
 
 export type EmailStatus = {
   is_allowed: boolean;
@@ -95,7 +96,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
     });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+    // NOTE: this callback must stay synchronous. Awaiting other Supabase calls
+    // inside it deadlocks the client's auth lock (page stuck on "Loading..."
+    // after reload). Any Supabase work is deferred with setTimeout instead.
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'PASSWORD_RECOVERY') {
         setIsPasswordRecovery(true);
         setSession(session);
@@ -105,19 +109,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       if (event === 'SIGNED_IN' && session?.user?.app_metadata?.provider === 'google') {
-        const email  = session.user.email!;
-        const status = await checkEmailStatus(email);
-        if (!status.is_allowed) {
-          await supabase.auth.signOut();
-          setGoogleAuthError('This Google account is not registered with NexAIra. Please contact your trainer to get access.');
-          setSession(null);
-          setUser(null);
-          setLoading(false);
-          return;
-        }
-        if (!status.account_created) {
-          await supabase.rpc('mark_account_created', { user_email: email });
-        }
+        const email = session.user.email!;
+        setTimeout(async () => {
+          const status = await checkEmailStatus(email);
+          if (!status.is_allowed) {
+            await supabase.auth.signOut();
+            setGoogleAuthError('This Google account is not registered with NexAIra. Please contact your trainer to get access.');
+            setSession(null);
+            setUser(null);
+            return;
+          }
+          if (!status.account_created) {
+            await supabase.rpc('mark_account_created', { user_email: email });
+          }
+        }, 0);
       }
 
       // Record login time and initial activity timestamp on fresh sign-in
@@ -206,14 +211,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setGoogleAuthError(null);
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: window.location.origin },
+      options: { redirectTo: portalUrl() },
     });
     return { error: error?.message ?? null };
   };
 
   const sendPasswordReset = async (email: string) => {
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: window.location.origin,
+      redirectTo: portalUrl(),
     });
     return { error: error?.message ?? null };
   };

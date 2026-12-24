@@ -33,7 +33,7 @@ function NoteFileRow({ file }: { file: NoteFile }) {
   const Icon = cfg.icon;
 
   const handleDownload = () => {
-    window.open(`https://workdrive.zoho.in/file/${file.id}`, '_blank', 'noopener,noreferrer');
+    window.open(file.view_url || `https://drive.google.com/file/d/${file.id}/view`, '_blank', 'noopener,noreferrer');
   };
 
   return (
@@ -96,8 +96,8 @@ function NoteFolderBlock({ folder, depth = 0 }: { folder: NoteFolder; depth?: nu
         </button>
         <div className="flex items-center gap-2 flex-shrink-0">
           <button
-            onClick={() => window.open(`https://workdrive.zohoexternal.in/folder/${folder.id}`, '_blank', 'noopener,noreferrer')}
-            title="Open folder in Zoho (select all to download as zip)"
+            onClick={() => window.open(`https://drive.google.com/drive/folders/${folder.id}`, '_blank', 'noopener,noreferrer')}
+            title="Open folder in Google Drive (use Download to get everything as a zip)"
             className="flex items-center gap-1.5 bg-gray-800 hover:bg-yellow-400 text-gray-300 hover:text-black px-3 py-1.5 rounded-lg text-xs font-medium transition-all border border-gray-700 hover:border-yellow-400"
           >
             <Download size={13} />
@@ -130,7 +130,7 @@ export default function NotesSection() {
   const fetchNotes = async () => {
     setLoading(true); setError(null);
     try {
-      const { data, error } = await supabase.functions.invoke('zoho-notes');
+      const { data, error } = await supabase.functions.invoke('drive-notes');
       if (error) throw new Error(error.message);
       if (data?.error) throw new Error(data.error);
       setNotes(data.notes ?? []);
@@ -153,7 +153,7 @@ export default function NotesSection() {
           </div>
         </div>
       ))}
-      <p className="text-center text-gray-500 text-sm animate-pulse mt-2">Fetching notes from Zoho WorkDrive…</p>
+      <p className="text-center text-gray-500 text-sm animate-pulse mt-2">Fetching notes…</p>
     </div>
   );
 

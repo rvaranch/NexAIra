@@ -18,7 +18,7 @@ create table if not exists recordings (
   course_id uuid references courses(id) on delete cascade,
   title text not null,
   description text,
-  zoho_drive_url text not null,  -- paste the Zoho WorkDrive share link here
+  zoho_drive_url text not null,  -- Google Drive or Zoho WorkDrive share link (column name retained for compatibility)
   duration_minutes int default 0,
   recorded_at date,
   order_index int default 0,     -- controls the display order within a course

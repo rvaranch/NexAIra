@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
@@ -9,12 +9,27 @@ import Footer from './components/Footer';
 import LoginPage from './components/LoginPage';
 import Dashboard from './components/dashboard/Dashboard';
 import SetNewPassword from './components/SetNewPassword';
+import { PORTAL_PATH } from './lib/routes';
 
-type View = 'home' | 'login' | 'dashboard';
+const isPortalPath = (path: string) =>
+  path === PORTAL_PATH || path.startsWith(`${PORTAL_PATH}/`);
 
 function AppContent() {
   const { user, loading, isPasswordRecovery, googleAuthError } = useAuth();
-  const [view, setView] = useState<View>('home');
+  const [path, setPath] = useState(window.location.pathname);
+
+  const navigate = useCallback((to: string) => {
+    if (window.location.pathname !== to) window.history.pushState({}, '', to);
+    setPath(to);
+    window.scrollTo(0, 0);
+  }, []);
+
+  // Keep in sync with browser back/forward buttons
+  useEffect(() => {
+    const onPop = () => setPath(window.location.pathname);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
 
   // Clean up any Zoho OAuth params from the URL on load
   // (Zoho redirects back with ?code=... which confuses Supabase auth)
@@ -23,20 +38,17 @@ function AppContent() {
     const hasZohoCode = url.searchParams.has('code') &&
       url.searchParams.has('accounts-server');
     if (hasZohoCode) {
-      // Strip all query params and replace history so refresh is clean
       window.history.replaceState({}, document.title, window.location.pathname);
     }
   }, []);
 
-  // When Google OAuth returns with a blocked account, jump to login page
+  // When Google OAuth returns with a blocked account, show it on the portal login
   useEffect(() => {
-    if (googleAuthError) setView('login');
-  }, [googleAuthError]);
+    if (googleAuthError) navigate(PORTAL_PATH);
+  }, [googleAuthError, navigate]);
 
-  // Auto-redirect logged-in user away from login page
-  useEffect(() => {
-    if (user && view === 'login') setView('dashboard');
-  }, [user, view]);
+  const goToPortal = useCallback(() => navigate(PORTAL_PATH), [navigate]);
+  const goHome = useCallback(() => navigate('/'), [navigate]);
 
   if (loading) {
     return (
@@ -52,28 +64,19 @@ function AppContent() {
   }
 
   if (isPasswordRecovery) {
-    return <SetNewPassword onSuccess={() => setView('dashboard')} />;
+    return <SetNewPassword onSuccess={goToPortal} />;
   }
 
-  if (view === 'login') {
-    return (
-      <LoginPage
-        onBack={() => setView('home')}
-        onSuccess={() => setView('dashboard')}
-      />
-    );
+  // ── Learner portal: /learn ──
+  if (isPortalPath(path)) {
+    if (user) return <Dashboard onLogout={goToPortal} />;
+    return <LoginPage onBack={goHome} onSuccess={goToPortal} />;
   }
 
-  if (view === 'dashboard' && user) {
-    return <Dashboard onLogout={() => setView('home')} />;
-  }
-
+  // ── Marketing site ──
   return (
     <div className="min-h-screen">
-      <Navbar
-        onLoginClick={() => setView('login')}
-        onDashboardClick={() => setView('dashboard')}
-      />
+      <Navbar onDashboardClick={goToPortal} />
       <Hero />
       <Services />
       <Features />
