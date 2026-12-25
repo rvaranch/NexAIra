@@ -21,6 +21,24 @@ const LAST_ACTIVE_KEY     = 'nexaira_last_active';
 const LOGIN_TIME_KEY      = 'nexaira_login_time';
 const CHECK_INTERVAL_MS   = 60 * 1000;      // 🧪 TEST: check every 1 minute
 
+// ── SINGLE ACTIVE SESSION ────────────────────────────────────────────────
+// Newest login wins: a fresh sign-in claims the account (active_sessions table,
+// see supabase_schema_v3.sql) and every other device signs itself out.
+const CLAIM_PENDING_KEY     = 'nexaira_claim_session';   // set just before a real login
+const SESSION_CHECK_MS      = 30 * 1000;
+const SIGNED_IN_ELSEWHERE   = 'Your account was signed in on another device, so you have been logged out here.';
+
+// The Supabase session id is inside the access token (JWT) and stays the
+// same across token refreshes for one login.
+function sessionIdOf(session: Session): string {
+  try {
+    const payload = session.access_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(atob(payload)).session_id ?? '';
+  } catch {
+    return '';
+  }
+}
+
 // Reset the inactivity clock on any user interaction
 function refreshActivityTimestamp() {
   localStorage.setItem(LAST_ACTIVE_KEY, Date.now().toString());
@@ -77,7 +95,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // 24 hours of inactivity — sign out
       localStorage.removeItem(LAST_ACTIVE_KEY);
       localStorage.removeItem(LOGIN_TIME_KEY);
-      await supabase.auth.signOut();
+      await supabase.auth.signOut({ scope: 'local' });
       return;
     }
 
@@ -101,6 +119,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // after reload). Any Supabase work is deferred with setTimeout instead.
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === 'PASSWORD_RECOVERY') {
+        localStorage.setItem(CLAIM_PENDING_KEY, '1'); // reset link is a fresh login
         setIsPasswordRecovery(true);
         setSession(session);
         setUser(session?.user ?? null);
@@ -113,7 +132,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setTimeout(async () => {
           const status = await checkEmailStatus(email);
           if (!status.is_allowed) {
-            await supabase.auth.signOut();
+            await supabase.auth.signOut({ scope: 'local' });
             setGoogleAuthError('This Google account is not registered with NexAIra. Please contact your trainer to get access.');
             setSession(null);
             setUser(null);
@@ -163,6 +182,77 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(interval);
   }, [user, checkSessionTimeout]);
 
+  // ── Single active session ──────────────────────────────────────────────
+  // After a real login this device claims the account and ends the account's
+  // other sessions. Otherwise it keeps checking that it is still the active
+  // login (instantly via realtime, plus every 30 s and when the tab is shown)
+  // and signs itself out if another device has taken over.
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    let running = false;
+
+    const claim = async () => {
+      const { error } = await supabase.rpc('claim_session', {
+        device_info: navigator.userAgent,
+      });
+      if (error) return false;
+      localStorage.removeItem(CLAIM_PENDING_KEY);
+      await supabase.auth.signOut({ scope: 'others' }); // revoke other devices' logins
+      return true;
+    };
+
+    const check = async () => {
+      if (running || cancelled) return;
+      running = true;
+      try {
+        const { data: { session: current } } = await supabase.auth.getSession();
+        if (!current || cancelled) return;
+        const mySessionId = sessionIdOf(current);
+        if (!mySessionId) return;
+
+        if (localStorage.getItem(CLAIM_PENDING_KEY)) {
+          await claim();
+          return;
+        }
+
+        const { data, error } = await supabase
+          .from('active_sessions')
+          .select('session_id')
+          .eq('user_id', current.user.id)
+          .maybeSingle();
+        if (error || cancelled) return;         // table missing / offline: don't kick anyone out
+
+        if (!data) {                            // learners signed in before this feature
+          await claim();
+        } else if (data.session_id !== mySessionId) {
+          setGoogleAuthError(SIGNED_IN_ELSEWHERE); // shown on the login page
+          await supabase.auth.signOut({ scope: 'local' });
+        }
+      } finally {
+        running = false;
+      }
+    };
+
+    check();
+    const interval = setInterval(check, SESSION_CHECK_MS);
+    const onVisible = () => { if (document.visibilityState === 'visible') check(); };
+    document.addEventListener('visibilitychange', onVisible);
+    const channel = supabase
+      .channel(`active-session-${user.id}`)
+      .on('postgres_changes',
+        { event: '*', schema: 'public', table: 'active_sessions', filter: `user_id=eq.${user.id}` },
+        () => { check(); })
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+      supabase.removeChannel(channel);
+    };
+  }, [user?.id]);
+
   // ── Activity listeners — reset inactivity clock on any interaction ──────
   useEffect(() => {
     if (!user) return;
@@ -195,13 +285,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signInWithEmail = async (email: string, password: string) => {
+    localStorage.setItem(CLAIM_PENDING_KEY, '1');
     const { error } = await supabase.auth.signInWithPassword({ email, password });
+    if (error) localStorage.removeItem(CLAIM_PENDING_KEY);
     return { error: error?.message ?? null };
   };
 
   const createAccount = async (email: string, password: string) => {
+    localStorage.setItem(CLAIM_PENDING_KEY, '1');
     const { data, error } = await supabase.auth.signUp({ email, password });
-    if (error) return { error: error.message };
+    if (error) { localStorage.removeItem(CLAIM_PENDING_KEY); return { error: error.message }; }
     if (!data.session) return { error: null, needsConfirmation: true };
     await supabase.rpc('mark_account_created', { user_email: email });
     return { error: null, needsConfirmation: false };
@@ -209,10 +302,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signInWithGoogle = async () => {
     setGoogleAuthError(null);
+    localStorage.setItem(CLAIM_PENDING_KEY, '1'); // claimed after Google redirects back
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: { redirectTo: portalUrl() },
     });
+    if (error) localStorage.removeItem(CLAIM_PENDING_KEY);
     return { error: error?.message ?? null };
   };
 
@@ -234,7 +329,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = async () => {
     localStorage.removeItem(LOGIN_TIME_KEY);
     localStorage.removeItem(LAST_ACTIVE_KEY);
-    await supabase.auth.signOut();
+    localStorage.removeItem(CLAIM_PENDING_KEY);
+    // Local only: a stale device logging out must not end the active device's login
+    await supabase.auth.signOut({ scope: 'local' });
     setIsPasswordRecovery(false);
     setSessionExpiring(false);
     setSessionExpiresAt(null);

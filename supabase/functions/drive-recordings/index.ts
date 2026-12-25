@@ -99,6 +99,33 @@ async function buildCourse(folder: DriveFile, order: number) {
   };
 }
 
+// Single active session (see supabase_schema_v3.sql): the login's session id
+// must match the one recorded in active_sessions. No row yet = allowed.
+function sessionIdFromToken(token: string): string {
+  try {
+    const payload = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    return JSON.parse(atob(payload)).session_id ?? '';
+  } catch {
+    return '';
+  }
+}
+
+async function isActiveSession(
+  supabase: ReturnType<typeof createClient>,
+  userId: string,
+  token: string,
+): Promise<boolean> {
+  const sessionId = sessionIdFromToken(token);
+  if (!sessionId) return true;
+  const { data, error } = await supabase
+    .from('active_sessions')
+    .select('session_id')
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (error || !data) return true; // table not set up yet / first login: don't block
+  return data.session_id === sessionId;
+}
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -114,9 +141,15 @@ Deno.serve(async (req) => {
     const supabase = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_ANON_KEY') ?? '',
+      { global: { headers: { Authorization: `Bearer ${token}` } } },
     );
     const { data: { user } } = await supabase.auth.getUser(token);
     if (!user) return json({ error: 'Please log in to view recordings.' }, 401);
+
+    // One device at a time: refuse logins that another device has replaced.
+    if (!(await isActiveSession(supabase, user.id, token))) {
+      return json({ error: 'Your account was signed in on another device. Please log in again.' }, 401);
+    }
 
     if (!API_KEY || !ROOT_FOLDER_ID) {
       return json({ error: 'Google Drive is not configured on the server.' }, 500);
